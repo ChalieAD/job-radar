@@ -1,0 +1,206 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import { GAPS, HAVE, HOME, LEARNING, SALARY_FLOOR, SEARCHES } from "./profile";
+
+// Daily pipeline: official APIs only (Adzuna, Reed, JSearch / Google for Jobs).
+// Every source is optional: one without a key is skipped, one that fails never stops the run.
+
+type Raw = {
+  title: string; company: string; location: string; description: string; url: string | null;
+  salary_min: number | null; salary_max: number | null; date_posted: string; source: string; lane?: string;
+  reedId?: number;
+};
+type Job = Raw & { id: string; mode: string };
+
+const UA = { "User-Agent": "wegettinthisjob/1.0 (personal job search)" };
+
+const clean = (t?: string | null) =>
+  (t ?? "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").replace(/&#39;|&rsquo;/g, "'")
+    .replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+
+const norm = (s?: string | null) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const jobId = (company: string, title: string, location: string) =>
+  createHash("sha1").update([norm(company), norm(title), norm(location.split(",")[0])].join("|")).digest("hex").slice(0, 16);
+
+const has = (pats: RegExp[], text: string) => pats.some((p) => p.test(text));
+
+function detectMode(text: string, location: string) {
+  const t = `${text} ${location}`.toLowerCase();
+  if (/\bhybrid\b|\bdays? (a|per) week in (the )?office\b|\d days? in (the )?office/.test(t)) return "hybrid";
+  if (/\bfully remote\b|\bremote[- ]first\b|\bwork from home\b|\bremote\b/.test(t)) return "remote";
+  return location ? "onsite" : "unknown";
+}
+
+const SALES_TITLE = /\b(sales|business development|bdr|sdr|account executive|account manager|telesales|lead generation)\b/;
+const SALES_TERMS = [/\bcold call/, /\bquotas?\b/, /\bote\b/, /\bcommission\b/, /\bclos(e|ing) deals\b/, /\bnew business\b/,
+  /\bpipeline generation\b/, /\boutbound\b/, /\bsales targets?\b/];
+const SENIOR = /\b(senior|sr\.?|lead|principal|head of|director|staff|vp)\b/;
+const LANE_TITLE = /\b(ai|automation|automate|workflow|no-?code|low-?code|enablement|gtm|revops|llm|genai|e-?commerce)\b/;
+const HOT_TOOLS = /\b(claude|n8n|llms?|ai agents?|zapier|make\.com|openai|chatgpt|prompt)\b/;
+
+export function scoreJob(job: Job) {
+  const title = job.title.toLowerCase();
+  const text = `${job.title} ${job.description}`.toLowerCase();
+  const bad: string[] = [];
+  const matched = Object.keys(HAVE).filter((k) => has(HAVE[k], text));
+  const learning = Object.keys(LEARNING).filter((k) => has(LEARNING[k], text));
+  const gaps = [...Object.keys(GAPS).filter((k) => has(GAPS[k], text)), ...learning];
+
+  let score = 35 + Math.min(matched.length * 4, 28);
+  if (LANE_TITLE.test(title)) score += 10;
+  else { score -= 15; bad.push("The title isn't really an AI or automation role."); }
+  if (HOT_TOOLS.test(text)) score += 10;
+  if (job.mode === "remote") score += 10;
+  else if (job.mode === "hybrid") score += 5;
+
+  const salesHits = SALES_TERMS.filter((p) => p.test(text)).length;
+  const salesHeavy = SALES_TITLE.test(title) || salesHits >= 3;
+  if (salesHeavy) { score -= 25; bad.push("Mostly a sales role (targets, outreach or commission)."); }
+  if (SENIOR.test(title)) { score -= 25; bad.push("Senior or lead level, likely above your experience."); }
+  if (/\bmanager\b/.test(title)) { score -= 10; bad.push("Manager-level, may expect people or agency management experience."); }
+  const years = [...text.matchAll(/(\d{1,2})\+?\s*(?:years|yrs)/g)].map((m) => Number(m[1])).filter((n) => n < 20);
+  if (years.length && Math.max(...years) >= 3) { score -= 20; bad.push(`Asks for ${Math.max(...years)}+ years of experience.`); }
+  if (/\b(computer science|cs) degree\b|degree in computer science/.test(text)) { score -= 10; bad.push("Asks for a computer science degree."); }
+  if (job.salary_max && job.salary_max < SALARY_FLOOR) { score -= 30; bad.push("Pays below your £25k floor."); }
+  if (gaps.length) bad.push(`Missing from your CV: ${gaps.slice(0, 3).join(", ")}.`);
+  if (job.description.length < 400) bad.push("Only a short snippet of the ad was available, so open the full listing.");
+
+  score = Math.max(0, Math.min(100, score));
+  const fit = score >= 80 ? "Strong fit" : score >= 65 ? "Good fit" : "Stretch";
+  let why = matched.length ? `Matches your CV on ${matched.slice(0, 4).join(", ")}.` : "Few direct skill matches.";
+  if (job.mode === "remote" || job.mode === "hybrid") why += ` ${job.mode[0].toUpperCase()}${job.mode.slice(1)}.`;
+  return { ...job, score, fit, why, risk: bad[0] ?? "Nothing obvious, so read the full ad.", sales_heavy: salesHeavy, matched, gaps };
+}
+
+async function getJSON(url: string, init: RequestInit = {}) {
+  const res = await fetch(url, { ...init, headers: { ...UA, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(20000), cache: "no-store" });
+  if (!res.ok) throw new Error(`${res.status} ${url.split("?")[0]}`);
+  return res.json();
+}
+
+async function adzuna(query: string, remote: boolean): Promise<Raw[]> {
+  const id = process.env.ADZUNA_APP_ID, key = process.env.ADZUNA_APP_KEY;
+  if (!id || !key) return [];
+  const p = new URLSearchParams({ app_id: id, app_key: key, results_per_page: "50", max_days_old: "7",
+    what: remote ? `${query} remote` : query, "content-type": "application/json" });
+  if (!remote) { p.set("where", HOME); p.set("distance", "30"); }
+  const d = await getJSON(`https://api.adzuna.com/v1/api/jobs/gb/search/1?${p}`);
+  return (d.results ?? []).map((j: any) => ({
+    title: clean(j.title), company: j.company?.display_name ?? "", location: j.location?.display_name ?? "",
+    description: clean(j.description), url: j.redirect_url ?? null, salary_min: j.salary_min ?? null, salary_max: j.salary_max ?? null,
+    date_posted: (j.created ?? "").slice(0, 10), source: "Adzuna",
+  }));
+}
+
+const reedAuth = () => "Basic " + Buffer.from(`${process.env.REED_API_KEY}:`).toString("base64");
+
+async function reed(query: string, remote: boolean): Promise<Raw[]> {
+  if (!process.env.REED_API_KEY) return [];
+  const p = new URLSearchParams({ keywords: remote ? `${query} remote` : query, resultsToTake: "100" });
+  if (!remote) { p.set("locationName", HOME); p.set("distanceFromLocation", "20"); }
+  const d = await getJSON(`https://www.reed.co.uk/api/1.0/search?${p}`, { headers: { Authorization: reedAuth() } });
+  return (d.results ?? []).map((j: any) => {
+    const [dd, mm, yy] = String(j.date ?? "").split("/");
+    return {
+      title: clean(j.jobTitle), company: j.employerName ?? "", location: j.locationName ?? "",
+      description: clean(j.jobDescription), url: j.jobUrl ?? null, salary_min: j.minimumSalary ?? null,
+      salary_max: j.maximumSalary ?? null, date_posted: yy ? `${yy}-${mm}-${dd}` : "", source: "Reed", reedId: j.jobId,
+    };
+  });
+}
+
+async function reedDetails(job: Job) {
+  const d = await getJSON(`https://www.reed.co.uk/api/1.0/jobs/${job.reedId}`, { headers: { Authorization: reedAuth() } });
+  return { ...job, description: clean(d.jobDescription) || job.description, url: d.externalUrl || d.jobUrl || job.url };
+}
+
+async function jsearch(query: string, remote: boolean): Promise<Raw[]> {
+  const key = process.env.RAPIDAPI_KEY;
+  if (!key) return [];
+  const p = new URLSearchParams({
+    query: remote ? `${query} jobs remote in United Kingdom` : `${query} jobs in ${HOME}, UK`,
+    page: "1", num_pages: "1", country: "gb", date_posted: "week",
+  });
+  if (remote) p.set("work_from_home", "true");
+  const d = await getJSON(`https://jsearch.p.rapidapi.com/search?${p}`, {
+    headers: { "X-RapidAPI-Key": key, "X-RapidAPI-Host": "jsearch.p.rapidapi.com" },
+  });
+  return (d.data ?? []).map((j: any) => {
+    const yearly = !j.job_salary_period || String(j.job_salary_period).toUpperCase() === "YEAR";
+    return {
+      title: clean(j.job_title), company: j.employer_name ?? "",
+      location: [j.job_city, j.job_country].filter(Boolean).join(", "),
+      description: (j.job_is_remote ? "Remote. " : "") + clean(j.job_description), url: j.job_apply_link ?? null,
+      salary_min: yearly ? j.job_min_salary ?? null : null, salary_max: yearly ? j.job_max_salary ?? null : null,
+      date_posted: (j.job_posted_at_datetime_utc ?? "").slice(0, 10), source: `Google Jobs · ${j.job_publisher ?? "web"}`,
+    };
+  });
+}
+
+async function settle(tasks: Promise<Raw[]>[], warnings: string[]) {
+  const results = await Promise.allSettled(tasks);
+  return results.flatMap((r) => {
+    if (r.status === "fulfilled") return r.value;
+    warnings.push(String(r.reason?.message ?? r.reason));
+    return [];
+  });
+}
+
+export async function runPipeline() {
+  const warnings: string[] = [];
+  const raw: Raw[] = [];
+
+  // Adzuna + Reed: every search, Manchester and remote. Batched to stay polite.
+  for (const [lane, query] of SEARCHES) {
+    const batch = await settle([adzuna(query, false), adzuna(query, true), reed(query, false), reed(query, true)], warnings);
+    raw.push(...batch.map((j) => ({ ...j, lane })));
+  }
+
+  // JSearch free plan = 200 requests/month: rotate 3 searches x 2 locations = 6 a day.
+  const perDay = Math.floor(Number(process.env.JSEARCH_DAILY ?? 6) / 2);
+  const dayNum = Math.floor(Date.now() / 86400000);
+  for (let i = 0; i < perDay; i++) {
+    const [lane, query] = SEARCHES[(dayNum * perDay + i) % SEARCHES.length];
+    const batch = await settle([jsearch(query, false), jsearch(query, true)], warnings);
+    raw.push(...batch.map((j) => ({ ...j, lane })));
+  }
+
+  // De-duplicate across sources, keeping the longest description.
+  const byId = new Map<string, Job>();
+  for (const r of raw) {
+    if (!r.title) continue;
+    const j: Job = { ...r, mode: detectMode(r.description, r.location), id: jobId(r.company, r.title, r.location) };
+    const prev = byId.get(j.id);
+    if (!prev || j.description.length > prev.description.length) byId.set(j.id, j);
+  }
+
+  let scored = [...byId.values()].map(scoreJob);
+  // Full Reed descriptions for promising jobs, then re-score.
+  const promising = scored.filter((j) => j.reedId && j.score >= 50).sort((a, b) => b.score - a.score).slice(0, 30);
+  const detailed = await Promise.allSettled(promising.map((j) => reedDetails(j)));
+  const upgraded = new Map(detailed.flatMap((d) => (d.status === "fulfilled" ? [[d.value.id, scoreJob(d.value)] as const] : [])));
+  scored = scored.map((j) => upgraded.get(j.id) ?? j);
+
+  const keep = scored
+    .filter((j) => j.score >= 35)
+    .sort((a, b) => b.score - a.score)
+    .map(({ reedId, ...j }) => ({ ...j, salary_min: j.salary_min || null, salary_max: j.salary_max || null }));
+
+  let saved = 0;
+  for (let i = 0; i < keep.length; i += 200) {
+    const res = await fetch(`${process.env.SUPABASE_URL}/rest/v1/rpc/jr_ingest`, {
+      method: "POST",
+      headers: { apikey: process.env.SUPABASE_PUBLISHABLE_KEY!, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_token: process.env.JR_INGEST_TOKEN, p_jobs: keep.slice(i, i + 200) }),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`save failed: ${res.status}`);
+    saved += Number(await res.text()) || 0;
+  }
+  const sources = {
+    adzuna: Boolean(process.env.ADZUNA_APP_ID && process.env.ADZUNA_APP_KEY),
+    reed: Boolean(process.env.REED_API_KEY),
+    jsearch: Boolean(process.env.RAPIDAPI_KEY),
+  };
+  return { fetched: raw.length, unique: byId.size, kept: keep.length, saved, sources, warnings: warnings.slice(0, 10) };
+}
