@@ -57,6 +57,12 @@ export function scoreJob(job: Job) {
   const salesHeavy = SALES_TITLE.test(title) || salesHits >= 3;
   if (salesHeavy) { score -= 25; bad.push("Mostly a sales role (targets, outreach or commission)."); }
   if (SENIOR.test(title)) { score -= 25; bad.push("Senior or lead level, likely above your experience."); }
+  if (/\b(engineer|developer|data scientist|programmer)\b/.test(title)) {
+    score -= /\bautomation engineer\b/.test(title) ? 10 : 20;
+    bad.push("Engineering title, likely expects hands-on coding.");
+  }
+  if (/\b(graduate|junior|entry[- ]level|associate|trainee|apprentice)\b/.test(title)) score += 10;
+  if (/\b(administrator|assistant)\b/.test(title)) { score -= 10; bad.push("Admin-style role, may be more support than building."); }
   if (/\bmanager\b/.test(title)) { score -= 10; bad.push("Manager-level, may expect people or agency management experience."); }
   const years = [...text.matchAll(/(\d{1,2})\+?\s*(?:years|yrs)/g)].map((m) => Number(m[1])).filter((n) => n < 20);
   if (years.length && Math.max(...years) >= 3) { score -= 20; bad.push(`Asks for ${Math.max(...years)}+ years of experience.`); }
@@ -198,6 +204,26 @@ async function doRun() {
     const j: Job = { ...r, mode: detectMode(r.description, r.location), id: jobId(r.company, r.title, r.location) };
     const prev = byId.get(j.id);
     if (!prev || j.description.length > prev.description.length) byId.set(j.id, j);
+  }
+
+  // Re-score jobs already saved, so scoring improvements apply to them too.
+  try {
+    const existing = await fetch(`${process.env.SUPABASE_URL}/rest/v1/rpc/jr_list`, {
+      method: "POST",
+      headers: { apikey: process.env.SUPABASE_PUBLISHABLE_KEY!, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_token: process.env.JR_SITE_TOKEN }),
+      cache: "no-store",
+    }).then((r) => (r.ok ? r.json() : []));
+    for (const e of existing as any[]) {
+      if (byId.has(e.id) || !e.title) continue;
+      byId.set(e.id, {
+        id: e.id, title: e.title, company: e.company ?? "", location: e.location ?? "", description: e.description ?? "",
+        url: e.url, salary_min: e.salary_min, salary_max: e.salary_max, date_posted: e.date_posted ?? "", source: e.source ?? "",
+        lane: e.lane ?? undefined, mode: e.mode ?? "unknown",
+      });
+    }
+  } catch (e) {
+    warnings.push(`rescore: ${(e as Error).message}`);
   }
 
   let scored = [...byId.values()].map(scoreJob);
