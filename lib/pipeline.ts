@@ -79,7 +79,7 @@ export function scoreJob(job: Job) {
 }
 
 async function getJSON(url: string, init: RequestInit = {}) {
-  const res = await fetch(url, { ...init, headers: { ...UA, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(20000), cache: "no-store" });
+  const res = await fetch(url, { ...init, headers: { ...UA, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(45000), cache: "no-store" });
   if (!res.ok) throw new Error(`${res.status} ${url.split("?")[0]}`);
   return res.json();
 }
