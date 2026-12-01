@@ -146,7 +146,33 @@ async function settle(tasks: Promise<Raw[]>[], warnings: string[]) {
   });
 }
 
-export async function runPipeline() {
+async function ingestRpc<T>(fn: string, body: Record<string, unknown>): Promise<T> {
+  const res = await fetch(`${process.env.SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: process.env.SUPABASE_PUBLISHABLE_KEY!, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_token: process.env.JR_INGEST_TOKEN, ...body }),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`${fn} failed: ${res.status}`);
+  const text = await res.text();
+  return (text ? JSON.parse(text) : null) as T;
+}
+
+// Runs the pipeline unless another run started in the last `minMinutes` (protects the free API quota).
+export async function runPipeline(minMinutes = 60) {
+  const runId = await ingestRpc<number | null>("jr_try_start", { p_min_minutes: minMinutes });
+  if (!runId) return { skipped: true, reason: `A search already ran in the last ${minMinutes} minutes.` };
+  try {
+    const result = await doRun();
+    await ingestRpc("jr_finish", { p_id: runId, p_result: result });
+    return result;
+  } catch (e) {
+    await ingestRpc("jr_finish", { p_id: runId, p_result: { error: String((e as Error).message) } }).catch(() => {});
+    throw e;
+  }
+}
+
+async function doRun() {
   const warnings: string[] = [];
   const raw: Raw[] = [];
 

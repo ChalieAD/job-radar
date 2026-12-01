@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Job } from "@/lib/server";
 
@@ -22,8 +23,37 @@ function where(j: Job) {
   return [j.location, m].filter(Boolean).join(" · ") || "Location not listed";
 }
 
-export default function Board({ initialJobs, today, error }: { initialJobs: Job[]; today: string; error: boolean }) {
+function ago(iso: string | null) {
+  if (!iso) return "never";
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
+}
+
+export default function Board({ initialJobs, today, error, lastRunAt }: { initialJobs: Job[]; today: string; error: boolean; lastRunAt: string | null }) {
+  const router = useRouter();
   const [jobs, setJobs] = useState(initialJobs);
+  const [searching, setSearching] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  async function searchNow() {
+    setSearching(true);
+    setNote(null);
+    try {
+      const res = await fetch("/api/refresh", { method: "POST" });
+      const data = await res.json();
+      if (data.skipped) setNote("Already searched in the last 6 hours, to protect your free quota.");
+      else if (data.error) setNote("Search failed. Try again later.");
+      else setNote(`Found ${data.kept} matching jobs.`);
+      router.refresh();
+    } catch {
+      setNote("Search failed. Try again later.");
+    } finally {
+      setSearching(false);
+    }
+  }
   const [filter, setFilter] = useState<"all" | "remote" | "hybrid">("all");
   const [hideSales, setHideSales] = useState(true);
   const [limit, setLimit] = useState(20);
@@ -65,6 +95,10 @@ export default function Board({ initialJobs, today, error }: { initialJobs: Job[
           <a href="#tracker" className="muted">Tracker</a>
           <a href="#skills" className="muted">Skills to learn</a>
         </nav>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span className="muted" style={{ fontSize: 13 }}>{searching ? "Searching…" : `Last search ${ago(lastRunAt)}`}</span>
+          <button className="pill" onClick={searchNow} disabled={searching}>{searching ? "Searching…" : "Search now"}</button>
+        </div>
       </header>
 
       <section style={{ padding: "120px 0 72px" }}>
@@ -77,6 +111,7 @@ export default function Board({ initialJobs, today, error }: { initialJobs: Job[
           </span>
         </h1>
         <p className="muted" style={{ margin: "28px 0 0", fontSize: 15 }}>AI automation &amp; enablement · Manchester hybrid or UK remote · £25k+</p>
+        {note && <p style={{ margin: "12px 0 0", fontSize: 14 }}>{note}</p>}
       </section>
 
       <section id="matches">

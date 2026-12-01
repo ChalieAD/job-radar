@@ -28,3 +28,6 @@ async function rpc<T>(fn: string, body: Record<string, unknown>): Promise<T> {
 
 export const listJobs = () => rpc<Job[]>("jr_list", {});
 export const setStatus = (id: string, status: string) => rpc<null>("jr_set_status", { p_id: id, p_status: status });
+
+export type LastRun = { started_at: string; finished_at: string | null; result: Record<string, unknown> | null };
+export const lastRun = async () => (await rpc<LastRun[]>("jr_last_run", {}))?.[0] ?? null;
