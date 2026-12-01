@@ -122,10 +122,10 @@ async function jsearch(query: string, remote: boolean): Promise<Raw[]> {
     page: "1", num_pages: "1", country: "gb", date_posted: "week",
   });
   if (remote) p.set("work_from_home", "true");
-  const d = await getJSON(`https://jsearch.p.rapidapi.com/search?${p}`, {
+  const d = await getJSON(`https://jsearch.p.rapidapi.com/search-v2?${p}`, {
     headers: { "X-RapidAPI-Key": key, "X-RapidAPI-Host": "jsearch.p.rapidapi.com" },
   });
-  return (d.data ?? []).map((j: any) => {
+  return (d.data?.jobs ?? []).map((j: any) => {
     const yearly = !j.job_salary_period || String(j.job_salary_period).toUpperCase() === "YEAR";
     return {
       title: clean(j.job_title), company: j.employer_name ?? "",
