@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { GAPS, HAVE, HOME, LEARNING, SALARY_FLOOR, SEARCHES } from "./profile";
+import { COMMUTABLE, GAPS, HAVE, HOME, LEARNING, SALARY_FLOOR, SEARCHES, TRUSTED_PUBLISHERS } from "./profile";
 
 // Daily pipeline: official APIs only (Adzuna, Reed, JSearch / Google for Jobs).
 // Every source is optional: one without a key is skipped, one that fails never stops the run.
@@ -35,7 +35,8 @@ const SALES_TITLE = /\b(sales|business development|bdr|sdr|account executive|acc
 const SALES_TERMS = [/\bcold call/, /\bquotas?\b/, /\bote\b/, /\bcommission\b/, /\bclos(e|ing) deals\b/, /\bnew business\b/,
   /\bpipeline generation\b/, /\boutbound\b/, /\bsales targets?\b/];
 const SENIOR = /\b(senior|sr\.?|lead|principal|head of|director|staff|vp)\b/;
-const LANE_TITLE = /\b(ai|automation|automate|workflow|no-?code|low-?code|enablement|gtm|revops|llm|genai|e-?commerce)\b/;
+const LANE_TITLE = /\b(ai|automation|automate|workflow|no-?code|low-?code|enablement|gtm|revops|llm|genai|e-?commerce|marketing|content|growth|digital|brand|social|fashion|partnerships|business development|operations|ops|insights?)\b/;
+const AI_MENTION = /\b(ai|artificial intelligence|claude|chatgpt|openai|llms?|generative|gen ?ai|automation)\b/;
 const HOT_TOOLS = /\b(claude|n8n|llms?|ai agents?|zapier|make\.com|openai|chatgpt|prompt)\b/;
 
 export function scoreJob(job: Job) {
@@ -48,14 +49,16 @@ export function scoreJob(job: Job) {
 
   let score = 35 + Math.min(matched.length * 4, 28);
   if (LANE_TITLE.test(title)) score += 10;
-  else { score -= 15; bad.push("The title isn't really an AI or automation role."); }
+  else { score -= 15; bad.push("The title isn't in your lanes (AI, marketing, e-commerce, fashion, growth or BD)."); }
+  if (AI_MENTION.test(text)) score += 5;
+  else bad.push("Doesn't mention AI or automation at all.");
   if (HOT_TOOLS.test(text)) score += 10;
   if (job.mode === "remote") score += 10;
   else if (job.mode === "hybrid") score += 5;
 
   const salesHits = SALES_TERMS.filter((p) => p.test(text)).length;
   const salesHeavy = SALES_TITLE.test(title) || salesHits >= 3;
-  if (salesHeavy) { score -= 25; bad.push("Mostly a sales role (targets, outreach or commission)."); }
+  if (salesHeavy) { score -= 10; bad.push("Sales-heavy: targets, outreach or commission."); }
   if (SENIOR.test(title)) { score -= 25; bad.push("Senior or lead level, likely above your experience."); }
   if (/\b(engineer|developer|data scientist|programmer)\b/.test(title)) {
     score -= /\bautomation engineer\b/.test(title) ? 10 : 20;
@@ -131,15 +134,26 @@ async function jsearch(query: string, remote: boolean): Promise<Raw[]> {
   const d = await getJSON(`https://jsearch.p.rapidapi.com/search-v2?${p}`, {
     headers: { "X-RapidAPI-Key": key, "X-RapidAPI-Host": "jsearch.p.rapidapi.com" },
   });
-  return (d.data?.jobs ?? []).map((j: any) => {
+  return (d.data?.jobs ?? []).flatMap((j: any) => {
+    // UK only.
+    if (j.job_country && String(j.job_country).toUpperCase() !== "GB") return [];
+    // Prefer a direct company application link, else a trusted job site. Drop anything else.
+    const options: { publisher?: string; apply_link?: string; is_direct?: boolean }[] = [
+      { publisher: j.job_publisher, apply_link: j.job_apply_link, is_direct: j.job_apply_is_direct },
+      ...(j.apply_options ?? []),
+    ];
+    const pick = options.find((o) => o.apply_link && o.is_direct)
+      ?? options.find((o) => o.apply_link && TRUSTED_PUBLISHERS.test(o.publisher ?? ""));
+    if (!pick) return [];
     const yearly = !j.job_salary_period || String(j.job_salary_period).toUpperCase() === "YEAR";
-    return {
+    return [{
       title: clean(j.job_title), company: j.employer_name ?? "",
-      location: [j.job_city, j.job_country].filter(Boolean).join(", "),
-      description: (j.job_is_remote ? "Remote. " : "") + clean(j.job_description), url: j.job_apply_link ?? null,
+      location: [j.job_city, "UK"].filter(Boolean).join(", "),
+      description: (j.job_is_remote ? "Remote. " : "") + clean(j.job_description), url: pick.apply_link ?? null,
       salary_min: yearly ? j.job_min_salary ?? null : null, salary_max: yearly ? j.job_max_salary ?? null : null,
-      date_posted: (j.job_posted_at_datetime_utc ?? "").slice(0, 10), source: `Google Jobs · ${j.job_publisher ?? "web"}`,
-    };
+      date_posted: (j.job_posted_at_datetime_utc ?? "").slice(0, 10),
+      source: pick.is_direct ? `Direct · ${j.employer_name ?? "company site"}` : String(pick.publisher),
+    }];
   });
 }
 
@@ -202,6 +216,8 @@ async function doRun() {
   for (const r of raw) {
     if (!r.title) continue;
     const j: Job = { ...r, mode: detectMode(r.description, r.location), id: jobId(r.company, r.title, r.location) };
+    // On-site or hybrid only counts if it's commutable from Manchester; everything else must be remote.
+    if (j.mode !== "remote" && !COMMUTABLE.test(j.location.toLowerCase())) continue;
     const prev = byId.get(j.id);
     if (!prev || j.description.length > prev.description.length) byId.set(j.id, j);
   }
@@ -233,8 +249,10 @@ async function doRun() {
   const upgraded = new Map(detailed.flatMap((d) => (d.status === "fulfilled" ? [[d.value.id, scoreJob(d.value)] as const] : [])));
   scored = scored.map((j) => upgraded.get(j.id) ?? j);
 
+  const trustedSource = (s: string) => /^(Direct|Adzuna|Reed)\b/.test(s) || TRUSTED_PUBLISHERS.test(s.replace(/^Google Jobs · /, ""));
   const keep = scored
     .filter((j) => j.score >= 35)
+    .filter((j) => (j.mode === "remote" || COMMUTABLE.test(j.location.toLowerCase())) && trustedSource(j.source))
     .sort((a, b) => b.score - a.score)
     .map(({ reedId, ...j }) => ({ ...j, salary_min: j.salary_min || null, salary_max: j.salary_max || null }));
 

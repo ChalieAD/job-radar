@@ -30,7 +30,10 @@ export const HAVE: Bank = {
   "Email marketing": [/\bemail marketing\b/],
   Analytics: [/\banalytics\b/, /\bkpis?\b/, /\bdashboards?\b/],
   "Market research": [/\bmarket research\b/, /\bcompetitor (analysis|research)\b/],
-  "E-commerce": [/\be-?commerce\b/, /\bdtc\b/, /\bonline retail\b/],
+  "E-commerce": [/\be-?commerce\b/, /\bdtc\b/, /\bonline retail\b/, /\bmarketplaces?\b/],
+  "Fashion / retail": [/\bfashion\b/, /\bapparel\b/, /\bstreetwear\b/, /\bclothing\b/, /\bretail\b/, /\bresale\b/],
+  "Copywriting / content": [/\bcopywriting\b/, /\bblogs?\b/, /\bnewsletters?\b/, /\beditorial\b/, /\bcontent calendar\b/],
+  "Market & competitor insight": [/\bcompetitive (analysis|intelligence)\b/, /\bmarket (insights?|intelligence)\b/, /\btrend (analysis|research)\b/],
   "Process improvement": [/\bprocess (mapping|improvement|optimi[sz]ation)\b/, /\befficienc(y|ies)\b/],
   "Documentation & training": [/\bdocumentation\b/, /\btraining\b/, /\benablement\b/, /\badoption\b/],
 };
@@ -67,21 +70,32 @@ export const GAPS: Bank = {
   CRM: [/\bcrm\b/],
 };
 
-// Daily searches. Each runs for Manchester (hybrid/onsite) and UK remote.
+// Daily searches (UK only). Each runs for Manchester and for UK remote; they rotate to fit the free quota.
 export const SEARCHES: [lane: string, query: string][] = [
   ["AI automation", "ai automation"],
   ["AI automation", "automation specialist"],
-  ["AI automation", "automation analyst"],
   ["AI enablement", "ai enablement"],
-  ["AI enablement", "ai adoption"],
   ["AI enablement", "ai operations"],
-  ["No-code", "no code automation"],
-  ["GTM / RevOps", "gtm engineer"],
-  ["GTM / RevOps", "revops automation"],
-  ["Marketing automation", "marketing automation"],
-  ["E-commerce & AI", "ecommerce ai"],
-  ["AI automation", "ai workflow"],
+  ["Marketing + AI", "ai marketing"],
+  ["Marketing + AI", "marketing automation"],
+  ["Marketing + AI", "content marketing ai"],
+  ["E-commerce + AI", "ecommerce ai"],
+  ["E-commerce + AI", "ecommerce executive"],
+  ["Fashion + AI", "fashion ai"],
+  ["Fashion + AI", "fashion ecommerce"],
+  ["Business development + AI", "business development ai"],
+  ["Business development + AI", "partnerships ai"],
+  ["Growth", "growth marketing"],
+  ["Growth", "gtm engineer"],
+  ["Graduate", "graduate ai"],
 ];
+
+// Greater Manchester area: on-site or hybrid jobs must be here; anything else must be remote.
+export const COMMUTABLE = /\b(manchester|salford|stockport|trafford|altrincham|warrington|bolton|bury|oldham|rochdale|wigan|sale|cheadle|wilmslow|macclesfield|knutsford|leigh|ashton|tameside|stretford|didsbury|chorlton)\b/;
+
+// Job sites we trust. A job is only kept if it can be applied for directly
+// (company careers page / ATS) or through one of these.
+export const TRUSTED_PUBLISHERS = /(linkedin|indeed|reed|glassdoor|totaljobs|cv-?library|guardian|jobs\.ac\.uk|otta|welcome to the jungle|wellfound|escape the city|work ?in ?startups|builtin|built in|adzuna|monster|workday|greenhouse|lever|ashby|smartrecruiters|workable|teamtailor|bamboohr|personio|recruitee|breezy|jobvite|icims|successfactors|taleo|hibob|pinpoint|rippling|dover|careers|civil service|nhs jobs|hays|michael page|robert walters|harnham|la fosse|morson|randstad|adecco|reed\.co\.uk)/i;
 
 export const HOME = "Manchester";
 export const SALARY_FLOOR = 25000;

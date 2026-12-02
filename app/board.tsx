@@ -55,7 +55,7 @@ export default function Board({ initialJobs, today, error, lastRunAt }: { initia
     }
   }
   const [filter, setFilter] = useState<"all" | "remote" | "hybrid">("all");
-  const [hideSales, setHideSales] = useState(true);
+  const [hideSales, setHideSales] = useState(false);
   const [limit, setLimit] = useState(20);
 
   async function move(id: string, status: string) {
@@ -110,7 +110,7 @@ export default function Board({ initialJobs, today, error, lastRunAt }: { initia
             {error ? "Try again in a minute." : strong > 0 ? `${strong} strong ${strong === 1 ? "fit" : "fits"} today.` : `${open.length} open in total.`}
           </span>
         </h1>
-        <p className="muted" style={{ margin: "28px 0 0", fontSize: 15 }}>AI automation &amp; enablement · Manchester hybrid or UK remote · £25k+</p>
+        <p className="muted" style={{ margin: "28px 0 0", fontSize: 15 }}>AI · marketing · e-commerce · fashion · BD · Manchester or UK remote · £25k+</p>
         {note && <p style={{ margin: "12px 0 0", fontSize: 14 }}>{note}</p>}
       </section>
 
