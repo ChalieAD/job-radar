@@ -39,46 +39,79 @@ const LANE_TITLE = /\b(ai|automation|automate|workflow|no-?code|low-?code|enable
 const AI_MENTION = /\b(ai|artificial intelligence|claude|chatgpt|openai|llms?|generative|gen ?ai|automation)\b/;
 const HOT_TOOLS = /\b(claude|n8n|llms?|ai agents?|zapier|make\.com|openai|chatgpt|prompt)\b/;
 
+// Split an ad into "required" text and "nice to have" text, so a wish-list item never counts against you.
+function splitRequired(text: string) {
+  const m = text.search(/\b(nice[- ]to[- ]haves?|desirable|bonus points|a plus|advantageous|preferred but not|not essential|would be great)\b/);
+  return m === -1 ? { req: text, nice: "" } : { req: text.slice(0, m), nice: text.slice(m) };
+}
+
+const CODING = /\b(python|sql|javascript|typescript|java|c#|c\+\+|golang|rust|react|node\.?js|django|flask|pytorch|tensorflow|kubernetes|terraform|scala)\b/g;
+const CODER_TITLE = /\b(engineer|developer|data scientist|programmer|architect|devops|ml|machine learning)\b/;
+
+// What to lead with in the application, picked from Chalie's real projects.
+function pitchFor(matched: string[], title: string) {
+  const m = new Set(matched);
+  if (/\b(automation|no-?code|workflow|enablement|adoption|implementation|operations|ops)\b/.test(title))
+    return "Lead with how you design AI workflows and get them running: DYK (10 agents) and Candle Intel (5 agents) as proof.";
+  if (m.has("Short-form video") || /\b(content|creative|video|social)\b/.test(title))
+    return "Lead with DYK: an AI pipeline that turns one idea into a finished video for about 50p.";
+  if (m.has("E-commerce") || m.has("Fashion / retail") || /\b(e-?commerce|fashion|retail)\b/.test(title))
+    return "Lead with your Vinted/Depop resale business and ResellRadar's live trend data.";
+  if (m.has("Market research") || m.has("Market & competitor insight") || /\b(insight|research|analyst)\b/.test(title))
+    return "Lead with Candle Intel: daily AI competitor reports with pricing and positioning advice.";
+  if (/\b(marketing|growth|brand|seo)\b/.test(title))
+    return "Lead with your marketing degree plus the AI tools you've built to automate marketing work.";
+  return "Lead with DYK and Candle Intel: real AI automation you built and shipped.";
+}
+
 export function scoreJob(job: Job) {
   const title = job.title.toLowerCase();
   const text = `${job.title} ${job.description}`.toLowerCase();
-  const bad: string[] = [];
+  const { req } = splitRequired(text);
+  const notes: string[] = [];
+  let dealbreaker = false;
+
   const matched = Object.keys(HAVE).filter((k) => has(HAVE[k], text));
   const learning = Object.keys(LEARNING).filter((k) => has(LEARNING[k], text));
-  const gaps = [...Object.keys(GAPS).filter((k) => has(GAPS[k], text)), ...learning];
+  // Gaps only count if they're in the required part of the ad.
+  const gaps = [...Object.keys(GAPS).filter((k) => has(GAPS[k], req)), ...learning.filter((k) => has(LEARNING[k], req))];
 
-  let score = 35 + Math.min(matched.length * 4, 28);
-  if (LANE_TITLE.test(title)) score += 10;
-  else { score -= 15; bad.push("The title isn't in your lanes (AI, marketing, e-commerce, fashion, growth or BD)."); }
+  let score = 28 + Math.min(matched.length * 3, 24);
+  if (LANE_TITLE.test(title)) score += 10; else score -= 20;
   if (AI_MENTION.test(text)) score += 5;
-  else bad.push("Doesn't mention AI or automation at all.");
-  if (HOT_TOOLS.test(text)) score += 10;
-  if (job.mode === "remote") score += 10;
-  else if (job.mode === "hybrid") score += 5;
+  if (HOT_TOOLS.test(text)) score += 8;
+  if (job.mode === "remote") score += 8;
+  else if (job.mode === "hybrid") score += 4;
+  if (/\b(graduate|junior|entry[- ]level|associate|trainee|apprentice|executive|coordinator|specialist)\b/.test(title)) score += 8;
 
+  // Dealbreakers: these jobs are hidden completely.
+  const codingRequired = new Set([...req.matchAll(CODING)].map((x) => x[1])).size;
+  if (CODER_TITLE.test(title) && !/\b(prompt|automation|no-?code|gtm)\b/.test(title)) dealbreaker = true;
+  if (codingRequired >= 2) dealbreaker = true;
+  if (SENIOR.test(title)) dealbreaker = true;
+  const years = [...req.matchAll(/(\d{1,2})\+?\s*(?:years|yrs)/g)].map((m) => Number(m[1])).filter((n) => n < 20);
+  if (years.length && Math.max(...years) >= 4) dealbreaker = true;
+  if (/\b(computer science|cs) degree\b|degree in computer science/.test(req)) dealbreaker = true;
+  if (job.salary_max && job.salary_max < SALARY_FLOOR) dealbreaker = true;
+
+  // Softer signals: small penalties plus a short heads-up.
+  if (codingRequired === 1) { score -= 8; notes.push("Mentions one coding language: say you build with it through Claude Code."); }
+  if (years.length && Math.max(...years) === 3) { score -= 8; notes.push("Asks for 3 years' experience: count your projects and resale business."); }
   const salesHits = SALES_TERMS.filter((p) => p.test(text)).length;
   const salesHeavy = SALES_TITLE.test(title) || salesHits >= 3;
-  if (salesHeavy) { score -= 10; bad.push("Sales-heavy: targets, outreach or commission."); }
-  if (SENIOR.test(title)) { score -= 25; bad.push("Senior or lead level, likely above your experience."); }
-  if (/\b(engineer|developer|data scientist|programmer)\b/.test(title)) {
-    score -= /\bautomation engineer\b/.test(title) ? 10 : 20;
-    bad.push("Engineering title, likely expects hands-on coding.");
-  }
-  if (/\b(graduate|junior|entry[- ]level|associate|trainee|apprentice)\b/.test(title)) score += 10;
-  if (/\b(administrator|assistant)\b/.test(title)) { score -= 10; bad.push("Admin-style role, may be more support than building."); }
-  if (/\bmanager\b/.test(title)) { score -= 10; bad.push("Manager-level, may expect people or agency management experience."); }
-  const years = [...text.matchAll(/(\d{1,2})\+?\s*(?:years|yrs)/g)].map((m) => Number(m[1])).filter((n) => n < 20);
-  if (years.length && Math.max(...years) >= 3) { score -= 20; bad.push(`Asks for ${Math.max(...years)}+ years of experience.`); }
-  if (/\b(computer science|cs) degree\b|degree in computer science/.test(text)) { score -= 10; bad.push("Asks for a computer science degree."); }
-  if (job.salary_max && job.salary_max < SALARY_FLOOR) { score -= 30; bad.push("Pays below your £25k floor."); }
-  if (gaps.length) bad.push(`Missing from your CV: ${gaps.slice(0, 3).join(", ")}.`);
-  if (job.description.length < 400) bad.push("Only a short snippet of the ad was available, so open the full listing.");
+  if (salesHeavy) { score -= 10; notes.push("Sales-heavy: targets, outreach or commission."); }
+  if (/\bmanager\b/.test(title)) { score -= 12; notes.push("Manager title: check whether it needs people management."); }
+  if (/\b(administrator|assistant)\b/.test(title)) score -= 8;
+  if (job.description.length < 400) notes.push("Only a snippet of the ad was available.");
 
   score = Math.max(0, Math.min(100, score));
-  const fit = score >= 80 ? "Strong fit" : score >= 65 ? "Good fit" : "Stretch";
-  let why = matched.length ? `Matches your CV on ${matched.slice(0, 4).join(", ")}.` : "Few direct skill matches.";
+  const fit = score >= 80 ? "Strong fit" : score >= 68 ? "Good fit" : "Worth a look";
+  let why = matched.length ? `You already do ${matched.slice(0, 4).join(", ")}.` : "Fits your lanes.";
   if (job.mode === "remote" || job.mode === "hybrid") why += ` ${job.mode[0].toUpperCase()}${job.mode.slice(1)}.`;
-  return { ...job, score, fit, why, risk: bad[0] ?? "Nothing obvious, so read the full ad.", sales_heavy: salesHeavy, matched, gaps };
+  return {
+    ...job, score, fit, why, pitch: pitchFor(matched, title), risk: notes[0] ?? "",
+    sales_heavy: salesHeavy, matched, gaps, dealbreaker,
+  };
 }
 
 async function getJSON(url: string, init: RequestInit = {}) {
@@ -251,10 +284,10 @@ async function doRun() {
 
   const trustedSource = (s: string) => /^(Direct|Adzuna|Reed)\b/.test(s) || TRUSTED_PUBLISHERS.test(s.replace(/^Google Jobs · /, ""));
   const keep = scored
-    .filter((j) => j.score >= 35)
+    .filter((j) => !j.dealbreaker && j.score >= 60)
     .filter((j) => (j.mode === "remote" || COMMUTABLE.test(j.location.toLowerCase())) && trustedSource(j.source))
     .sort((a, b) => b.score - a.score)
-    .map(({ reedId, ...j }) => ({ ...j, salary_min: j.salary_min || null, salary_max: j.salary_max || null }));
+    .map(({ reedId, dealbreaker, ...j }) => ({ ...j, salary_min: j.salary_min || null, salary_max: j.salary_max || null }));
 
   let saved = 0;
   for (let i = 0; i < keep.length; i += 200) {
@@ -267,6 +300,9 @@ async function doRun() {
     if (!res.ok) throw new Error(`save failed: ${res.status}`);
     saved += Number(await res.text()) || 0;
   }
+  // Anything no longer passing the filters drops off the list (your saved/applied jobs are untouched).
+  await ingestRpc("jr_filter", { p_keep_ids: keep.map((j) => j.id) });
+
   const sources = {
     adzuna: Boolean(process.env.ADZUNA_APP_ID && process.env.ADZUNA_APP_KEY),
     reed: Boolean(process.env.REED_API_KEY),

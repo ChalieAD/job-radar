@@ -4,7 +4,7 @@ export type Job = {
   id: string; title: string; company: string | null; location: string | null; mode: string | null;
   salary_min: number | null; salary_max: number | null; url: string | null; source: string | null;
   date_posted: string | null; lane: string | null; score: number | null; fit: string | null;
-  why: string | null; risk: string | null; sales_heavy: boolean; matched: string[]; gaps: string[];
+  why: string | null; risk: string | null; pitch: string | null; sales_heavy: boolean; matched: string[]; gaps: string[];
   status: string; first_seen: string;
 };
 

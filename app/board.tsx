@@ -133,19 +133,20 @@ export default function Board({ initialJobs, today, error, lastRunAt }: { initia
         </div>
 
         {shown.slice(0, limit).map((j) => {
-          const level = (j.score ?? 0) >= 80 ? 3 : (j.score ?? 0) >= 65 ? 2 : 1;
+          const level = (j.score ?? 0) >= 80 ? 3 : (j.score ?? 0) >= 68 ? 2 : 1;
           const color = level === 3 ? "var(--accent)" : level === 2 ? "#111" : "#6b6b6b";
           return (
             <article key={j.id} className="job">
               <div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
                   <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", display: "inline-block", background: level === 3 ? "var(--accent)" : level === 2 ? "#111" : "#c4c4c4" }} />
-                  <span style={{ fontSize: 13, color, fontWeight: 500 }}>{j.sales_heavy ? "Sales-heavy" : j.fit} · {j.score}</span>
+                  <span style={{ fontSize: 13, color, fontWeight: 500 }}>{j.fit} · {j.score}</span>
                 </div>
                 <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 500, letterSpacing: "-0.01em" }}>{j.title}</h2>
                 <p className="muted" style={{ margin: "0 0 20px", fontSize: 15 }}>{j.company || "Company not listed"} · {where(j)} · {pay(j)}</p>
-                <p style={{ margin: "0 0 6px", fontSize: 14, lineHeight: 1.55 }}><span className="muted">Why it fits —</span> {j.why}</p>
-                <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55 }}><span className="muted">Watch out —</span> {j.risk}</p>
+                <p style={{ margin: "0 0 6px", fontSize: 14, lineHeight: 1.55 }}><span className="muted">Why you —</span> {j.why}</p>
+                {j.pitch && <p style={{ margin: "0 0 6px", fontSize: 14, lineHeight: 1.55 }}><span className="muted">Lead with —</span> {j.pitch}</p>}
+                {j.risk && <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>Heads-up: {j.risk}</p>}
               </div>
               <div className="job-actions">
                 <span className="muted" style={{ fontSize: 13 }}>{j.source}{j.date_posted ? ` · ${new Date(j.date_posted).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : ""}</span>

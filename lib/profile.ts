@@ -72,22 +72,24 @@ export const GAPS: Bank = {
 
 // Daily searches (UK only). Each runs for Manchester and for UK remote; they rotate to fit the free quota.
 export const SEARCHES: [lane: string, query: string][] = [
-  ["AI automation", "ai automation"],
-  ["AI automation", "automation specialist"],
+  ["AI automation", "ai automation specialist"],
+  ["AI automation", "no code automation"],
   ["AI enablement", "ai enablement"],
-  ["AI enablement", "ai operations"],
-  ["Marketing + AI", "ai marketing"],
-  ["Marketing + AI", "marketing automation"],
-  ["Marketing + AI", "content marketing ai"],
-  ["E-commerce + AI", "ecommerce ai"],
+  ["AI enablement", "ai adoption specialist"],
+  ["AI enablement", "ai implementation specialist"],
+  ["AI operations", "ai operations associate"],
+  ["AI operations", "operations associate ai"],
+  ["Marketing + AI", "ai marketing executive"],
+  ["Marketing + AI", "marketing automation executive"],
+  ["Marketing + AI", "digital marketing executive ai"],
+  ["Content + AI", "ai content creator"],
   ["E-commerce + AI", "ecommerce executive"],
   ["Fashion + AI", "fashion ai"],
-  ["Fashion + AI", "fashion ecommerce"],
+  ["Fashion + AI", "fashion ecommerce assistant"],
+  ["Growth", "growth marketing executive"],
   ["Business development + AI", "business development ai"],
-  ["Business development + AI", "partnerships ai"],
-  ["Growth", "growth marketing"],
-  ["Growth", "gtm engineer"],
   ["Graduate", "graduate ai"],
+  ["Graduate", "graduate digital marketing"],
 ];
 
 // Greater Manchester area: on-site or hybrid jobs must be here; anything else must be remote.
