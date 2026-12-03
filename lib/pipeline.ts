@@ -89,6 +89,10 @@ export function scoreJob(job: Job) {
   if (CODER_TITLE.test(title) && !/\b(prompt|automation|no-?code|gtm)\b/.test(title)) dealbreaker = true;
   if (codingRequired >= 2) dealbreaker = true;
   if (SENIOR.test(title)) dealbreaker = true;
+  // Gig "AI trainer" work and pay-to-train "no experience needed" schemes aren't real jobs for you.
+  if (/\b(data trainer|ai trainer|ai training|data contributor|annotat\w*|freelance|lecturer|instructor|tutor)\b/.test(title)) dealbreaker = true;
+  if (/no experience (needed|required)/.test(title)) dealbreaker = true;
+  if (/\b(alignerr|mindrift|outlier|dataannotation|remotasks|appen|telus)\b/.test((job.company ?? "").toLowerCase())) dealbreaker = true;
   const years = [...req.matchAll(/(\d{1,2})\+?\s*(?:years|yrs)/g)].map((m) => Number(m[1])).filter((n) => n < 20);
   if (years.length && Math.max(...years) >= 4) dealbreaker = true;
   if (/\b(computer science|cs) degree\b|degree in computer science/.test(req)) dealbreaker = true;
